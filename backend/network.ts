@@ -1,11 +1,13 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import { v4 as uuidv4 } from 'uuid';
+import { randomBytes } from 'node:crypto';
 import { llmService } from './llm.js';
 
 interface Client {
   id: string;
   ws: WebSocket;
   authenticated: boolean;
+  failedAuthAttempts: number;
 }
 
 class NetworkService {
@@ -20,9 +22,9 @@ class NetworkService {
     this.rotateToken();
   }
 
-  // Generate a new pairing token
+  // Generate a new pairing token (64 bits of entropy, 16 hex characters)
   public rotateToken(): string {
-    this.authToken = uuidv4().split('-')[0].toUpperCase(); // Short 8-char token for ease of typing
+    this.authToken = randomBytes(8).toString('hex');
     return this.authToken;
   }
 
@@ -39,17 +41,20 @@ class NetworkService {
     };
   }
 
-  public startServer(port: number = 3300): boolean {
+  public startServer(port: number = 3300, host: string = '127.0.0.1'): boolean {
     if (this.isRunning) return true;
 
     try {
       this.port = port;
-      this.wss = new WebSocketServer({ port: this.port });
+      // Loopback by default: the pairing token is the only thing standing
+      // between a LAN client and remote command execution, so the server is
+      // not reachable from the network unless a host is passed explicitly.
+      this.wss = new WebSocketServer({ port: this.port, host });
       this.isRunning = true;
 
       this.wss.on('connection', (ws: WebSocket) => {
         const clientId = uuidv4();
-        this.clients.set(clientId, { id: clientId, ws, authenticated: false });
+        this.clients.set(clientId, { id: clientId, ws, authenticated: false, failedAuthAttempts: 0 });
         
         console.log(`[Network] Client connected: ${clientId}`);
 
@@ -105,11 +110,17 @@ class NetworkService {
     if (data.type === 'AUTH') {
       if (data.token === this.authToken) {
         client.authenticated = true;
+        client.failedAuthAttempts = 0;
         ws.send(JSON.stringify({ type: 'AUTH_SUCCESS', message: 'Connected to E.L.I.T.H Core' }));
         console.log(`[Network] Client ${clientId} authenticated successfully.`);
       } else {
+        client.failedAuthAttempts += 1;
         ws.send(JSON.stringify({ type: 'AUTH_FAILED', message: 'Invalid Token' }));
-        console.warn(`[Network] Client ${clientId} failed auth attempt.`);
+        console.warn(`[Network] Client ${clientId} failed auth attempt ${client.failedAuthAttempts}.`);
+        // Drop clients that keep guessing the pairing token.
+        if (client.failedAuthAttempts >= 5) {
+          ws.close(1008, 'Too many failed authentication attempts');
+        }
       }
       return;
     }

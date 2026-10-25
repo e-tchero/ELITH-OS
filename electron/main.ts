@@ -154,8 +154,8 @@ function createWindow() {
     icon: path.join(process.env.VITE_PUBLIC, 'electron-vite.svg'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      nodeIntegration: true,
-      contextIsolation: false, // For easier IPC initially, but should be true for security in prod
+      nodeIntegration: false,
+      contextIsolation: true,
     },
   })
 

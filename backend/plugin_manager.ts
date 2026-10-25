@@ -68,7 +68,10 @@ class PluginManager {
       // Dynamic import of the plugin module
       // Note: In a real production environment, we might use vm2 or separate processes for true sandboxing.
       // For this "Phase 2" implementation, we trust local plugins but wrap them in a logical boundary.
-      const module = await import(`file://${filePath}`);
+      // @vite-ignore keeps the bundler from rewriting this into a glob import,
+      // which breaks loading plugins from absolute paths at runtime.
+      const importModule = (spec: string) => import(/* @vite-ignore */ spec);
+      const module = await importModule(`file://${filePath}`);
       const plugin: ElithPlugin = module.default;
 
       if (!plugin || !plugin.id) {
